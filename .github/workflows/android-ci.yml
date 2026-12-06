@@ -11,6 +11,7 @@ permissions:
 jobs:
   build-apk-and-emulator-qa:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -59,12 +60,13 @@ jobs:
           git push -f origin v1.0.0
           gh release create v1.0.0 SeekerPulse-v1.0.0.apk \
             --title "SeekerPulse v1.0.0 — Native Solana Seeker APK (MWA 2.0 + CoinGecko Proxy)" \
-            --notes "Installable signed Android APK for Solana Seeker & Android 8+ devices. Built natively with Kotlin, Jetpack Compose & Solana Mobile Wallet Adapter 2.2.1."
+            --notes "Installable signed Android APK for Solana Seeker & Android 8+ devices. Built natively with Kotlin, Jetpack Compose & Solana Mobile Wallet Adapter 2.0."
 
-      - name: Download Official Solana Mobile Fake Wallet APK (v2.2.1)
+      - name: Download Official Solana Mobile Fake Wallet APK (v2.2.1) & Ensure ffmpeg
         run: |
           curl -fsSL -o /tmp/fakewallet-v1-debug.apk \
             https://github.com/solana-mobile/mobile-wallet-adapter/releases/download/v2.2.1/fakewallet-v1-debug.apk
+          which ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
           ls -lh /tmp/fakewallet-v1-debug.apk
 
       - name: Enable KVM for Hardware-Accelerated Android Emulator
@@ -76,21 +78,21 @@ jobs:
       - name: Start Backend CoinGecko Proxy & Run Real Android Emulator MWA Demo Walkthrough
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
+          api-level: 33
           arch: x86_64
-          target: google_apis
+          target: default
           profile: pixel_6
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
           script: |
-            node proxy/server.mjs &
+            nohup node proxy/server.mjs >/tmp/proxy.log 2>&1 </dev/null &
             PROXY_PID=$!
             sleep 2
             curl -fsS http://127.0.0.1:8787/health
             adb install -r /tmp/fakewallet-v1-debug.apk
             adb install -r app/build/outputs/apk/debug/app-debug.apk
             chmod +x scripts/emulator_demo.sh
-            ./scripts/emulator_demo.sh
+            timeout 240 ./scripts/emulator_demo.sh
             kill $PROXY_PID || true
 
       - name: Commit Verified Native Android Emulator Screenshots into docs/screenshots/

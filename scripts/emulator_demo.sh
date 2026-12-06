@@ -1,16 +1,27 @@
 #!/usr/bin/env bash
-# Runs real Android Emulator E2E QA: installs Fake Wallet + SeekerPulse APK, taps through all 4 native tabs
-# including real Solana MWA 2.0 Connect & Sign Attestation via Fake Wallet, captures 4 screenshots & records MP4 video.
+# Hang-proof Real Android Emulator E2E QA: installs Fake Wallet + SeekerPulse APK,
+# steps through all 4 native Jetpack Compose tabs + real MWA 2.0 Authorize & Sign Attestation,
+# captures 4 HD screenshots (docs/screenshots/) AND stitches a crisp native MP4 demo video via ffmpeg.
 set -euo pipefail
 
-mkdir -p docs/screenshots tmp/demo_video
+mkdir -p docs/screenshots tmp/frames tmp/demo_video
+FRAME=0
 
-# Helper: find UI node bounds by text/content-desc substring using uiautomator XML and tap center
+snap() {
+  local repeat="${1:-2}"
+  local raw="tmp/frames/raw.png"
+  adb exec-out screencap -p > "$raw" || return 0
+  for ((i=0; i<repeat; i++)); do
+    FRAME=$((FRAME + 1))
+    cp "$raw" "$(printf 'tmp/frames/frame_%04d.png' "$FRAME")"
+  done
+}
+
 tap_text() {
   local query="$1"
   adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
   local coords
-  coords=$(adb shell cat /sdcard/ui.xml | python3 -c "
+  coords=$(adb shell cat /sdcard/ui.xml 2>/dev/null | python3 -c "
 import sys, re, xml.etree.ElementTree as ET
 xml_txt = sys.stdin.read()
 q = sys.argv[1].lower()
@@ -38,61 +49,68 @@ except Exception:
   fi
 }
 
-# Start native screen recording in background (max 90s)
-adb shell screenrecord --time-limit 90 --bit-rate 4000000 /sdcard/seekerpulse_demo.mp4 &
-REC_PID=$!
-sleep 2
-
-# Launch SeekerPulse
+echo "[EMU] Launching SeekerPulse Native Android App..."
 adb shell am start -n com.seekerpulse.solana/.MainActivity
-sleep 7
+sleep 8
 
-# Screenshot 1: Tab 1 — Pulse Feed (live CoinGecko via Backend Proxy)
-adb exec-out screencap -p > docs/screenshots/01-pulse-feed.png
+# 1. Pulse Feed (Live CoinGecko via Backend Proxy)
+snap 4
+cp tmp/frames/raw.png docs/screenshots/01-pulse-feed.png
 echo "[EMU] Captured 01-pulse-feed.png"
-sleep 2
 
-# Swipe gently to show scrollable native sparkline cards on video
-adb shell input swipe 540 1600 540 900 350
+# Scroll Pulse Feed gently
+adb shell input swipe 540 1600 540 900 300
 sleep 2
+snap 3
 
-# Tab 2: DEX Pools
+# Tap Breakout filter chip
+tap_text "+5%" || true
+sleep 2
+snap 3
+tap_text "All" || true
+sleep 1
+
+# 2. DEX Pool Radar
 tap_text "DEX" || adb shell input tap 405 2280
-sleep 4
-adb exec-out screencap -p > docs/screenshots/02-dex-radar.png
+sleep 3
+snap 4
+cp tmp/frames/raw.png docs/screenshots/02-dex-radar.png
 echo "[EMU] Captured 02-dex-radar.png"
-sleep 2
 
-# Tab 3: Wallet (MWA 2.0 Connect + Sign Attestation via official Solana Mobile Fake Wallet!)
+adb shell input swipe 540 1600 540 950 300
+sleep 2
+snap 3
+
+# 3. Wallet MWA 2.0 Connect + Sign Attestation via official Solana Mobile Fake Wallet
 tap_text "Wallet" || adb shell input tap 675 2280
 sleep 2
+snap 3
+
 tap_text "Connect Solana Wallet" || true
 sleep 4
-# Fake Wallet authorization prompt -> tap Authorize button
+snap 3
+# Approve inside official Solana Mobile Fake Wallet!
 tap_text "Authorize" || tap_text "Approve" || tap_text "Allow" || true
 sleep 4
+snap 3
 
-# Now trigger real MWA 2.0 Sign Watchlist Attestation!
+# Sign Ed25519 Watchlist Attestation via MWA 2.0!
 tap_text "Sign Watchlist" || true
 sleep 4
+snap 3
 tap_text "Sign" || tap_text "Approve" || tap_text "Authorize" || true
 sleep 4
-
-adb exec-out screencap -p > docs/screenshots/03-mwa-wallet.png
+snap 5
+cp tmp/frames/raw.png docs/screenshots/03-mwa-wallet.png
 echo "[EMU] Captured 03-mwa-wallet.png"
-sleep 2
 
-# Tab 4: Backend Proxy & CoinGecko Attribution
+# 4. Backend Proxy & CoinGecko Attribution
 tap_text "Proxy" || adb shell input tap 945 2280
 sleep 3
-adb exec-out screencap -p > docs/screenshots/04-proxy-attribution.png
+snap 4
+cp tmp/frames/raw.png docs/screenshots/04-proxy-attribution.png
 echo "[EMU] Captured 04-proxy-attribution.png"
-sleep 2
 
-# Stop screenrecord cleanly so MP4 moov atom finalizes!
-adb shell pkill -2 screenrecord || true
-sleep 3
-wait $REC_PID || true
-
-adb pull /sdcard/seekerpulse_demo.mp4 tmp/demo_video/seekerpulse_demo.mp4 || true
+echo "[EMU] Stitching $FRAME native emulator frames into MP4 walkthrough video..."
+ffmpeg -y -framerate 1 -i tmp/frames/frame_%04d.png -c:v libx264 -r 24 -pix_fmt yuv420p -vf "scale=720:-2" tmp/demo_video/seekerpulse_demo.mp4
 ls -lh docs/screenshots/ tmp/demo_video/
