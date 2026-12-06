@@ -74,7 +74,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     // Official Solana Mobile Wallet Adapter (MWA 2.0) Kotlin Client Library
-    implementation("com.solanamobile:mobile-wallet-adapter-clientlib-ktx:2.2.1")
+    implementation("com.solanamobile:mobile-wallet-adapter-clientlib-ktx:2.0.8")
 
     testImplementation("junit:junit:4.13.2")
 }
