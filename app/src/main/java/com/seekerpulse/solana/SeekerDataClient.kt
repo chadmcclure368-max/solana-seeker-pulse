@@ -206,7 +206,7 @@ object SeekerDataClient {
             pools = pools,
             solanaSlot = slot,
             viaProxy = viaProxy,
-            sourceLabel = if (viaProxy) "CoinGecko Backend Proxy" else "CoinGecko Public API",
+            sourceLabel = if (viaProxy) "CG Proxy · Live" else "CoinGecko Public",
         )
     }
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Hang-proof Real Android Emulator E2E QA: installs Fake Wallet + SeekerPulse APK,
-# steps through all 4 native Jetpack Compose tabs + real MWA 2.0 Authorize & Sign Attestation,
-# captures 4 HD screenshots (docs/screenshots/) AND stitches a crisp native MP4 demo video via ffmpeg.
+# steps through ALL 4 native Compose tabs (Pulse -> DEX -> MWA 2.0 Wallet + Fake Wallet Authorize & Sign -> Proxy),
+# captures 4 HD 1080x2400 screenshots (docs/screenshots/) AND stitches a crisp native MP4 demo video via ffmpeg.
 set -euo pipefail
 
 mkdir -p docs/screenshots tmp/frames tmp/demo_video
@@ -17,7 +17,7 @@ snap() {
   done
 }
 
-tap_text() {
+tap_node() {
   local query="$1"
   adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
   local coords
@@ -58,54 +58,54 @@ snap 4
 cp tmp/frames/raw.png docs/screenshots/01-pulse-feed.png
 echo "[EMU] Captured 01-pulse-feed.png"
 
-# Scroll Pulse Feed gently
-adb shell input swipe 540 1600 540 900 300
+adb shell input swipe 540 1600 540 950 300
 sleep 2
 snap 3
 
-# Tap Breakout filter chip
-tap_text "+5%" || true
-sleep 2
-snap 3
-tap_text "All" || true
-sleep 1
-
-# 2. DEX Pool Radar
-tap_text "DEX" || adb shell input tap 405 2280
+# 2. Tab 2: DEX Pool Radar (explicit semantics + calibrated Pixel 6 NavBar y=2160)
+tap_node "nav_tab_DEX" || adb shell input tap 405 2160
 sleep 3
 snap 4
 cp tmp/frames/raw.png docs/screenshots/02-dex-radar.png
 echo "[EMU] Captured 02-dex-radar.png"
 
-adb shell input swipe 540 1600 540 950 300
+adb shell input swipe 540 1550 540 950 300
+sleep 2
+snap 2
+
+# 3. Tab 3: MWA 2.0 Wallet + REAL Solana Mobile Fake Wallet Connect & Sign Attestation!
+tap_node "nav_tab_Wallet" || adb shell input tap 675 2160
 sleep 2
 snap 3
 
-# 3. Wallet MWA 2.0 Connect + Sign Attestation via official Solana Mobile Fake Wallet
-tap_text "Wallet" || adb shell input tap 675 2280
-sleep 2
-snap 3
-
-tap_text "Connect Solana Wallet" || true
-sleep 4
-snap 3
-# Approve inside official Solana Mobile Fake Wallet!
-tap_text "Authorize" || tap_text "Approve" || tap_text "Allow" || true
+echo "[EMU] Triggering MWA 2.0 Connect Solana Wallet..."
+tap_node "Connect Solana Wallet" || adb shell input tap 540 820
 sleep 4
 snap 3
 
-# Sign Ed25519 Watchlist Attestation via MWA 2.0!
-tap_text "Sign Watchlist" || true
+# Dump Fake Wallet UI labels to log so we verify exact Fake Wallet approval button
+echo "[EMU] Inspecting Fake Wallet MWA authorization dialog..."
+adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
+adb shell cat /sdcard/ui.xml 2>/dev/null | grep -oE 'text="[^"]+"' | head -n 20 || true
+
+tap_node "Authorize" || tap_node "Approve" || tap_node "Allow" || true
+sleep 4
+snap 4
+
+echo "[EMU] Triggering MWA 2.0 Sign Watchlist Attestation..."
+tap_node "Sign Watchlist" || true
 sleep 4
 snap 3
-tap_text "Sign" || tap_text "Approve" || tap_text "Authorize" || true
+adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
+adb shell cat /sdcard/ui.xml 2>/dev/null | grep -oE 'text="[^"]+"' | head -n 20 || true
+tap_node "Sign" || tap_node "Authorize" || tap_node "Approve" || true
 sleep 4
 snap 5
 cp tmp/frames/raw.png docs/screenshots/03-mwa-wallet.png
 echo "[EMU] Captured 03-mwa-wallet.png"
 
-# 4. Backend Proxy & CoinGecko Attribution
-tap_text "Proxy" || adb shell input tap 945 2280
+# 4. Tab 4: Backend Proxy & CoinGecko Attribution
+tap_node "nav_tab_Proxy" || adb shell input tap 945 2160
 sleep 3
 snap 4
 cp tmp/frames/raw.png docs/screenshots/04-proxy-attribution.png
