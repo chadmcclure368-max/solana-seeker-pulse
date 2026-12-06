@@ -1,0 +1,114 @@
+name: Build Native Android APK, Run MWA Emulator QA & Publish Release
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk-and-emulator-qa:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node 22 & test Backend CoinGecko Proxy
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run Backend Proxy unit tests
+        run: node --test proxy/proxy.test.mjs
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Setup Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Generate Release Signing Keystore & Run Unit Tests + Build Debug & Release APKs
+        run: |
+          keytool -genkeypair -v -keystore /tmp/seekerpulse-release.keystore \
+            -alias seekerpulse -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass seekerpulse123 -keypass seekerpulse123 \
+            -dname "CN=SeekerPulse, OU=Mobile, O=SeekerPulse, C=US"
+          RELEASE_KEYSTORE_PATH=/tmp/seekerpulse-release.keystore \
+            gradle testDebugUnitTest assembleDebug assembleRelease --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk SeekerPulse-v1.0.0.apk
+          ls -lh SeekerPulse-v1.0.0.apk app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload Installable Signed APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: seekerpulse-apk
+          path: SeekerPulse-v1.0.0.apk
+
+      - name: Publish Installable APK to GitHub Release v1.0.0
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete v1.0.0 --yes 2>/dev/null || true
+          git tag -f v1.0.0
+          git push -f origin v1.0.0
+          gh release create v1.0.0 SeekerPulse-v1.0.0.apk \
+            --title "SeekerPulse v1.0.0 — Native Solana Seeker APK (MWA 2.0 + CoinGecko Proxy)" \
+            --notes "Installable signed Android APK for Solana Seeker & Android 8+ devices. Built natively with Kotlin, Jetpack Compose & Solana Mobile Wallet Adapter 2.2.1."
+
+      - name: Download Official Solana Mobile Fake Wallet APK (v2.2.1)
+        run: |
+          curl -fsSL -o /tmp/fakewallet-v1-debug.apk \
+            https://github.com/solana-mobile/mobile-wallet-adapter/releases/download/v2.2.1/fakewallet-v1-debug.apk
+          ls -lh /tmp/fakewallet-v1-debug.apk
+
+      - name: Enable KVM for Hardware-Accelerated Android Emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Start Backend CoinGecko Proxy & Run Real Android Emulator MWA Demo Walkthrough
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          disable-animations: true
+          script: |
+            node proxy/server.mjs &
+            PROXY_PID=$!
+            sleep 2
+            curl -fsS http://127.0.0.1:8787/health
+            adb install -r /tmp/fakewallet-v1-debug.apk
+            adb install -r app/build/outputs/apk/debug/app-debug.apk
+            chmod +x scripts/emulator_demo.sh
+            ./scripts/emulator_demo.sh
+            kill $PROXY_PID || true
+
+      - name: Commit Verified Native Android Emulator Screenshots into docs/screenshots/
+        run: |
+          if [ -d docs/screenshots ] && [ "$(ls -A docs/screenshots)" ]; then
+            git config user.name "SeekerPulse Android QA Bot"
+            git config user.email "seeker-qa@users.noreply.github.com"
+            git add docs/screenshots/*.png
+            if ! git diff --cached --quiet; then
+              git commit -m "docs(screenshots): add verified Android Emulator + MWA Fake Wallet screenshots [skip ci]"
+              git push origin HEAD:main || true
+            fi
+          fi
+
+      - name: Upload Real Android Emulator Walkthrough Video Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: seekerpulse-android-demo-video
+          path: tmp/demo_video/seekerpulse_demo.mp4
+          if-no-files-found: ignore
